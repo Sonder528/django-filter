@@ -226,6 +226,100 @@ There are two recommmended workarounds:
             fields = ['...']
 
 
+.. _summary:
+
+.. attribute:: FilterSet.summary
+
+The ``summary`` property returns a machine-readable dictionary containing
+comprehensive information about the filter execution. It is available after
+the filterset has been initialized and provides a unified way to inspect
+the filtering process.
+
+The returned OrderedDict contains the following fields:
+
+.. list-table::
+   :widths: 15 85
+   :header-rows: 1
+
+   * - Key
+     - Description
+   * - ``is_bound``
+     - Boolean indicating whether the FilterSet was initialized with data.
+   * - ``is_valid``
+     - Boolean or ``None`` indicating if the input data is valid. ``None`` when unbound.
+   * - ``count``
+     - Integer or ``None``. The number of results after filtering. ``None`` when unbound.
+   * - ``raw_input``
+     - Dictionary of the raw input data passed to the FilterSet.
+   * - ``errors``
+     - Dictionary of validation errors, similar to Django form errors.
+   * - ``cleaned_values``
+     - Dictionary of cleaned/validated values from the form's ``cleaned_data``.
+   * - ``active_filters``
+     - OrderedDict of filters that were actually applied (non-empty values).
+       Each entry contains:
+
+       - ``field_name``: The model field name being filtered
+       - ``lookup_expr``: The lookup expression (e.g., 'exact', 'gte', 'icontains')
+       - ``value``: The cleaned value used for filtering
+       - ``label``: The human-readable label for the filter
+
+   * - ``available_filters``
+     - OrderedDict of all available filters on the FilterSet, with metadata:
+
+       - ``field_name``: The model field name
+       - ``lookup_expr``: The lookup expression
+       - ``label``: The human-readable label
+       - ``method``: The custom filter method name, if any
+       - ``exclude``: Boolean indicating if this is an exclude filter
+       - ``distinct``: Boolean indicating if distinct is enabled
+
+The ``summary`` property is cached after first access. It is fully JSON
+serializable, with special handling for:
+
+- Model instances → serialized as primary key (``pk``)
+- Date/DateTime/Time → serialized via ``isoformat()``
+- UUID, timedelta → serialized via ``str()``
+- Lists/Tuples → recursively serialized
+
+Example usage::
+
+    class UserFilter(django_filters.FilterSet):
+        class Meta:
+            model = User
+            fields = ['username', 'status', 'is_active']
+
+    # With valid data
+    f = UserFilter({'username': 'alice', 'status': '0'})
+    summary = f.summary
+    print(summary['is_valid'])           # True
+    print(summary['count'])              # 1
+    print(summary['active_filters'])
+    # OrderedDict([
+    #     ('username', {
+    #         'field_name': 'username',
+    #         'lookup_expr': 'exact',
+    #         'value': 'alice',
+    #         'label': 'Username'
+    #     }),
+    #     ('status', {
+    #         'field_name': 'status',
+    #         'lookup_expr': 'exact',
+    #         'value': '0',
+    #         'label': 'Status'
+    #     })
+    # ])
+
+    # With invalid data
+    f = UserFilter({'status': 'invalid'})
+    print(f.summary['is_valid'])         # False
+    print(f.summary['errors'])
+    # {'status': ['Select a valid choice. invalid is not one of the available choices.']}
+
+    # JSON serialization
+    import json
+    json_str = json.dumps(f.summary, default=str)
+
 .. method:: FilterSet.filter_for_lookup
 
 Prior to version 0.13.0, filter generation did not take into account the

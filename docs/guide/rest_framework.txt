@@ -172,3 +172,195 @@ The following features are specific to the rest framework FilterSet:
 - ``BooleanFilter``'s use the API-friendly ``BooleanWidget``, which accepts lowercase ``true``/``false``.
 - Filter generation uses ``IsoDateTimeFilter`` for datetime model fields.
 - Raised ``ValidationError``'s are reraised as their DRF equivalent.
+
+
+Using Filter Summary in API Views
+----------------------------------
+
+The ``summary`` property works seamlessly with the DRF integration. You can
+access the filter summary after filtering to include metadata in your API
+responses or for logging purposes.
+
+The DRF ``FilterSet`` inherits from the base ``FilterSet``, so all the
+:ref:`summary` functionality is available.
+
+Accessing Summary in Views
+^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+You can access the filterset and its summary by overriding the ``list`` method
+on your view::
+
+    from rest_framework import generics, serializers
+    from django_filters import rest_framework as filters
+    from rest_framework.response import Response
+
+    from myapp.models import Product
+
+
+    class ProductSerializer(serializers.ModelSerializer):
+        class Meta:
+            model = Product
+            fields = ['name', 'price', 'category']
+
+
+    class ProductFilter(filters.FilterSet):
+        min_price = filters.NumberFilter(field_name="price", lookup_expr='gte')
+        max_price = filters.NumberFilter(field_name="price", lookup_expr='lte')
+
+        class Meta:
+            model = Product
+            fields = ['category', 'min_price', 'max_price']
+
+
+    class ProductList(generics.ListAPIView):
+        queryset = Product.objects.all()
+        serializer_class = ProductSerializer
+        filter_backends = (filters.DjangoFilterBackend,)
+        filterset_class = ProductFilter
+
+        def list(self, request, *args, **kwargs):
+            queryset = self.filter_queryset(self.get_queryset())
+
+            filterset = getattr(self, 'filterset', None)
+
+            page = self.paginate_queryset(queryset)
+            if page is not None:
+                serializer = self.get_serializer(page, many=True)
+                return self.get_paginated_response(
+                    self._build_response(serializer.data, filterset)
+                )
+
+            serializer = self.get_serializer(queryset, many=True)
+            return Response(self._build_response(serializer.data, filterset))
+
+        def _build_response(self, data, filterset):
+            response_data = {
+                'results': data,
+            }
+
+            if filterset is not None:
+                response_data['filter_summary'] = filterset.summary
+
+            return response_data
+
+This will produce responses like::
+
+    GET /api/products/?min_price=100&category=electronics
+
+    {
+        "results": [
+            {"name": "Laptop", "price": 999, "category": "electronics"},
+            {"name": "Phone", "price": 699, "category": "electronics"}
+        ],
+        "filter_summary": {
+            "is_bound": true,
+            "is_valid": true,
+            "count": 2,
+            "raw_input": {
+                "min_price": "100",
+                "category": "electronics"
+            },
+            "errors": {},
+            "cleaned_values": {
+                "min_price": "100",
+                "max_price": null,
+                "category": "electronics"
+            },
+            "active_filters": {
+                "min_price": {
+                    "field_name": "price",
+                    "lookup_expr": "gte",
+                    "value": "100",
+                    "label": "Price is greater than or equal to"
+                },
+                "category": {
+                    "field_name": "category",
+                    "lookup_expr": "exact",
+                    "value": "electronics",
+                    "label": "Category"
+                }
+            },
+            "available_filters": {...}
+        }
+    }
+
+Accessing FilterSet from Backend
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+You can also customize the ``DjangoFilterBackend`` to capture the filterset
+for later use::
+
+    from django_filters import rest_framework as filters
+
+    class CustomFilterBackend(filters.DjangoFilterBackend):
+        def filter_queryset(self, request, queryset, view):
+            filterset = self.get_filterset(request, queryset, view)
+
+            if filterset is None:
+                return queryset
+
+            view.filterset = filterset
+
+            if not filterset.is_valid() and self.raise_exception:
+                raise filters.utils.translate_validation(filterset.errors)
+
+            return filterset.qs
+
+Then use it in your view::
+
+    class ProductList(generics.ListAPIView):
+        filter_backends = (CustomFilterBackend,)
+        filterset_class = ProductFilter
+
+        def list(self, request, *args, **kwargs):
+            queryset = self.filter_queryset(self.get_queryset())
+
+            # Now access the filterset
+            filterset = getattr(self, 'filterset', None)
+            if filterset:
+                print(f"Active filters: {list(filterset.summary['active_filters'].keys())}")
+                print(f"Result count: {filterset.summary['count']}")
+
+            # ... rest of the view
+
+Handling Validation Errors
+^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The summary includes validation errors, which you can use to provide
+detailed error responses::
+
+    class ProductList(generics.ListAPIView):
+        filter_backends = (filters.DjangoFilterBackend,)
+        filterset_class = ProductFilter
+
+        def list(self, request, *args, **kwargs):
+            queryset = self.filter_queryset(self.get_queryset())
+            filterset = getattr(self, 'filterset', None)
+
+            if filterset and not filterset.summary['is_valid']:
+                return Response({
+                    'error': 'Invalid filter parameters',
+                    'filter_errors': filterset.summary['errors'],
+                }, status=400)
+
+            # ... normal response
+
+Example with ``filterset_fields``
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The summary works even when using the ``filterset_fields`` shortcut (no
+explicit FilterSet class)::
+
+    class ProductList(generics.ListAPIView):
+        queryset = Product.objects.all()
+        serializer_class = ProductSerializer
+        filter_backends = (CustomFilterBackend,)
+        filterset_fields = ('category', 'price')
+
+The auto-generated FilterSet will still have the ``summary`` property
+available.
+
+See also:
+
+- The :ref:`summary` reference documentation for complete field descriptions.
+- The :ref:`usage` guide for general FilterSet usage.

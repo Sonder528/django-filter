@@ -337,3 +337,107 @@ to it as the class based view::
 
 The needed template and its context variables will also be the same as the
 class-based view above.
+
+
+Getting Filter Summary
+----------------------
+
+The ``summary`` property provides a machine-readable snapshot of the filter
+execution, including which filters were actually applied, any validation
+errors, and the final result count. This is useful for:
+
+- Logging filter usage
+- Returning filter metadata in API responses
+- Debugging filter behavior
+- Building dynamic UI based on available filters
+
+Basic Example
+^^^^^^^^^^^^^
+
+.. code-block:: python
+
+    class ProductFilter(django_filters.FilterSet):
+        class Meta:
+            model = Product
+            fields = {
+                'price': ['exact', 'gte', 'lte'],
+                'category': ['exact'],
+            }
+
+    # Using the filterset
+    f = ProductFilter({'price__gte': '100', 'category': 'electronics'})
+
+    # Get the summary
+    summary = f.summary
+
+    # Check if valid
+    if summary['is_valid']:
+        # Get the count of results
+        print(f"Found {summary['count']} products")
+
+        # See which filters were active
+        for name, filter_info in summary['active_filters'].items():
+            print(f"  - Filter '{name}': {filter_info['value']} ({filter_info['lookup_expr']})")
+    else:
+        # Handle errors
+        for field, errors in summary['errors'].items():
+            print(f"Error in {field}: {', '.join(errors)}")
+
+JSON Serialization
+^^^^^^^^^^^^^^^^^^
+
+The summary is fully JSON serializable, making it easy to include in API
+responses or log files::
+
+    import json
+
+    f = ProductFilter({'price__gte': '50'})
+
+    # Convert to JSON
+    json_summary = json.dumps(f.summary, default=str)
+
+    # Use in a view response
+    return JsonResponse({
+        'results': list(f.qs.values()),
+        'filter_summary': f.summary,
+    })
+
+With Custom Filter Methods
+^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The summary works seamlessly with custom filter methods::
+
+    class ProductFilter(django_filters.FilterSet):
+        search = django_filters.CharFilter(method='filter_search')
+
+        class Meta:
+            model = Product
+            fields = ['price', 'search']
+
+        def filter_search(self, queryset, name, value):
+            return queryset.filter(
+                Q(name__icontains=value) |
+                Q(description__icontains=value)
+            )
+
+    f = ProductFilter({'search': 'phone', 'price__gte': '100'})
+    print(f.summary['active_filters'])
+    # OrderedDict([
+    #     ('search', {
+    #         'field_name': 'search',
+    #         'lookup_expr': 'exact',
+    #         'value': 'phone',
+    #         'label': 'Search'
+    #     }),
+    #     ('price', {
+    #         'field_name': 'price',
+    #         'lookup_expr': 'exact',
+    #         'value': None,
+    #         'label': 'Price'
+    #     })
+    # ])
+
+See also:
+
+- The :ref:`summary` reference documentation for complete field descriptions.
+- :ref:`drf integration` for using summary with Django Rest Framework.
