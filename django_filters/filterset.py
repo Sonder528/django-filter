@@ -1,7 +1,9 @@
 import copy
 import warnings
 from collections import OrderedDict
+from datetime import timedelta
 from enum import Enum
+from uuid import UUID
 
 from django import forms
 from django.db import models
@@ -250,6 +252,66 @@ class BaseFilterSet:
                 qs = self.filter_queryset(qs)
             self._qs = qs
         return self._qs
+
+    def _serialize_value(self, value):
+        if hasattr(value, "__iter__") and not isinstance(value, (str, bytes)):
+            return [self._serialize_value(v) for v in value]
+        if hasattr(value, "pk"):
+            return value.pk
+        if hasattr(value, "isoformat"):
+            return value.isoformat()
+        if isinstance(value, (UUID, timedelta)):
+            return str(value)
+        return value
+
+    @property
+    def summary(self):
+        from collections import OrderedDict
+        
+        if not hasattr(self, "_summary"):
+            self._summary = OrderedDict()
+            
+            if self.is_bound:
+                self.errors
+                self.qs
+            
+            self._summary["is_bound"] = self.is_bound
+            self._summary["is_valid"] = self.is_valid() if self.is_bound else None
+            self._summary["count"] = self.qs.count() if self.is_bound else None
+            
+            self._summary["raw_input"] = dict(self.data.lists()) if hasattr(self.data, "lists") else dict(self.data)
+            
+            self._summary["errors"] = dict(self.form.errors) if self.is_bound else {}
+            
+            self._summary["cleaned_values"] = OrderedDict()
+            if self.is_bound and self.form.is_valid():
+                for name, value in self.form.cleaned_data.items():
+                    self._summary["cleaned_values"][name] = self._serialize_value(value)
+            
+            self._summary["active_filters"] = OrderedDict()
+            if self.is_bound and self.form.is_valid():
+                for name, value in self.form.cleaned_data.items():
+                    if value not in [None, [], ""]:
+                        filter_obj = self.filters.get(name)
+                        self._summary["active_filters"][name] = OrderedDict([
+                            ("field_name", filter_obj.field_name if filter_obj else name),
+                            ("lookup_expr", filter_obj.lookup_expr if filter_obj else None),
+                            ("value", self._serialize_value(value)),
+                            ("label", filter_obj.label if filter_obj else None),
+                        ])
+            
+            self._summary["available_filters"] = OrderedDict()
+            for name, filter_obj in self.filters.items():
+                self._summary["available_filters"][name] = OrderedDict([
+                    ("field_name", filter_obj.field_name),
+                    ("lookup_expr", filter_obj.lookup_expr),
+                    ("label", filter_obj.label),
+                    ("method", str(filter_obj.method) if filter_obj.method else None),
+                    ("exclude", filter_obj.exclude),
+                    ("distinct", filter_obj.distinct),
+                ])
+        
+        return self._summary
 
     def get_form_class(self):
         """
